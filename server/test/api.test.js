@@ -1,15 +1,19 @@
+import "dotenv/config";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createDatabase } from "../src/database.js";
 
-function makeTestApp() {
+async function makeTestApp() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "careerly-test-"));
-  const db = createDatabase(path.join(directory, "careerly.sqlite"));
+  const uri = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017";
+  const databaseName = `careerly_test_${randomUUID().replace(/-/g, "")}`;
+  const { client, db } = await createDatabase(uri, databaseName);
   const app = createApp({
     db,
     uploadDir: path.join(directory, "uploads"),
@@ -21,15 +25,20 @@ function makeTestApp() {
     app,
     db,
     directory,
-    cleanup() {
-      db.close();
+    async cleanup() {
+      await db.dropDatabase();
+      await client.close();
       fs.rmSync(directory, { recursive: true, force: true });
     },
   };
 }
 
+function countDocuments(db, collection, filter = {}) {
+  return db.collection(collection).countDocuments(filter);
+}
+
 test("registration, login, duplicate email, and session lifecycle", async (t) => {
-  const { app, db, cleanup } = makeTestApp();
+  const { app, db, cleanup } = await makeTestApp();
   t.after(cleanup);
   const client = request.agent(app);
 
@@ -42,9 +51,9 @@ test("registration, login, duplicate email, and session lifecycle", async (t) =>
   assert.equal(registration.status, 201);
   assert.equal(registration.body.student.email, "taylor@example.com");
   assert.match(registration.headers["set-cookie"][0], /HttpOnly/i);
-  const savedStudent = db
-    .prepare("SELECT password_hash FROM students WHERE email = ?")
-    .get("taylor@example.com");
+  const savedStudent = await db
+    .collection("students")
+    .findOne({ email: "taylor@example.com" });
   assert.match(savedStudent.password_hash, /^\$2[aby]\$/);
 
   const duplicate = await client.post("/api/auth/register").send({
@@ -141,7 +150,7 @@ test("registration, login, duplicate email, and session lifecycle", async (t) =>
 });
 
 test("application upload validates the resume and saves the application", async (t) => {
-  const { app, db, directory, cleanup } = makeTestApp();
+  const { app, db, directory, cleanup } = await makeTestApp();
   t.after(cleanup);
 
   const resumePath = path.join(directory, "resume.pdf");
@@ -156,9 +165,9 @@ test("application upload validates the resume and saves the application", async 
 
   assert.equal(application.status, 201);
   assert.equal(application.body.application.email, "jordan@example.com");
-  const savedApplication = db
-    .prepare("SELECT * FROM applications WHERE id = ?")
-    .get(application.body.application.id);
+  const savedApplication = await db
+    .collection("applications")
+    .findOne({ id: application.body.application.id });
   assert.equal(savedApplication.resume_original_name, "resume.pdf");
   assert.equal(
     fs.existsSync(path.join(directory, "uploads", savedApplication.resume_filename)),
@@ -172,12 +181,12 @@ test("application upload validates the resume and saves the application", async 
     .field("role", "Chief Executive")
     .attach("resume", resumePath, { contentType: "application/pdf" });
   assert.equal(invalidRole.status, 400);
-  assert.equal(db.prepare("SELECT count(*) AS count FROM applications").get().count, 1);
+  assert.equal(await countDocuments(db, "applications"), 1);
   assert.equal(fs.readdirSync(path.join(directory, "uploads")).length, 1);
 });
 
 test("application upload rejects a file with a forged PDF extension", async (t) => {
-  const { app, db, directory, cleanup } = makeTestApp();
+  const { app, db, directory, cleanup } = await makeTestApp();
   t.after(cleanup);
 
   const forgedPath = path.join(directory, "not-a-pdf.pdf");
@@ -191,12 +200,12 @@ test("application upload rejects a file with a forged PDF extension", async (t) 
 
   assert.equal(response.status, 400);
   assert.match(response.body.error, /does not match/i);
-  assert.equal(db.prepare("SELECT count(*) AS count FROM applications").get().count, 0);
+  assert.equal(await countDocuments(db, "applications"), 0);
   assert.equal(fs.readdirSync(path.join(directory, "uploads")).length, 0);
 });
 
 test("first administrator setup is one-time and can update placement status", async (t) => {
-  const { app, db, directory, cleanup } = makeTestApp();
+  const { app, db, directory, cleanup } = await makeTestApp();
   t.after(cleanup);
   const admin = request.agent(app);
   const student = request.agent(app);
@@ -308,20 +317,20 @@ test("first administrator setup is one-time and can update placement status", as
   const deletion = await admin.delete(`/api/admin/students/${studentId}`);
   assert.equal(deletion.status, 204);
   assert.equal(
-    db.prepare("SELECT count(*) AS count FROM students WHERE id = ?").get(studentId).count,
+    await countDocuments(db, "students", { id: studentId }),
     0,
   );
   assert.equal(
-    db.prepare("SELECT count(*) AS count FROM student_profiles WHERE student_id = ?").get(studentId).count,
+    await countDocuments(db, "student_profiles", { student_id: studentId }),
     0,
   );
   assert.equal(
-    db.prepare("SELECT count(*) AS count FROM resume_analyses WHERE student_id = ?").get(studentId).count,
+    await countDocuments(db, "resume_analyses", { student_id: studentId }),
     0,
   );
-  const retainedApplication = db
-    .prepare("SELECT student_id, resume_filename FROM applications WHERE id = ?")
-    .get(application.body.application.id);
+  const retainedApplication = await db
+    .collection("applications")
+    .findOne({ id: application.body.application.id });
   assert.equal(retainedApplication.student_id, null);
   assert.equal(
     fs.existsSync(path.join(directory, "uploads", retainedApplication.resume_filename)),
@@ -337,9 +346,9 @@ test("first administrator setup is one-time and can update placement status", as
   );
   assert.equal(applicationDeletion.status, 204);
   assert.equal(
-    db
-      .prepare("SELECT count(*) AS count FROM applications WHERE id = ?")
-      .get(application.body.application.id).count,
+    await countDocuments(db, "applications", {
+      id: application.body.application.id,
+    }),
     0,
   );
   assert.equal(
@@ -361,5 +370,5 @@ test("first administrator setup is one-time and can update placement status", as
     ).status,
     404,
   );
-  assert.equal(db.prepare("SELECT count(*) AS count FROM students WHERE role = 'admin'").get().count, 1);
+  assert.equal(await countDocuments(db, "students", { role: "admin" }), 1);
 });

@@ -1,80 +1,118 @@
 import { readJsonArray } from "../utils/data.js";
 
-export function getActiveJobs(db) {
-  return db
-    .prepare(
-      `SELECT id, company, title, role, location, employment_type, description,
-              required_skills_json
-       FROM jobs WHERE is_active = 1`,
-    )
-    .all();
+function timestamp() {
+  return new Date().toISOString().slice(0, 19).replace("T", " ");
 }
 
-export function getActiveJobById(db, jobId) {
+export async function getActiveJobs(db) {
   return db
-    .prepare("SELECT id, role FROM jobs WHERE id = ? AND is_active = 1")
-    .get(jobId);
+    .collection("jobs")
+    .find(
+      { is_active: 1 },
+      {
+        projection: {
+          _id: 0,
+          id: 1,
+          company: 1,
+          title: 1,
+          role: 1,
+          location: 1,
+          employment_type: 1,
+          description: 1,
+          required_skills_json: 1,
+        },
+      },
+    )
+    .toArray();
+}
+
+export async function getActiveJobById(db, jobId) {
+  return db
+    .collection("jobs")
+    .findOne(
+      { id: jobId, is_active: 1 },
+      { projection: { _id: 0, id: 1, role: 1 } },
+    );
 }
 
 export function getJobRequiredSkills(job) {
   return readJsonArray(job.required_skills_json);
 }
 
-export function createApplication(db, application) {
-  db.prepare(
-    `INSERT INTO applications
-      (id, name, email, role, resume_filename, resume_original_name,
-       student_id, job_id, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'submitted')`,
-  ).run(
-    application.id,
-    application.name,
-    application.email,
-    application.role,
-    application.resumeFilename,
-    application.originalName,
-    application.studentId,
-    application.jobId,
-  );
+export async function createApplication(db, application) {
+  await db.collection("applications").insertOne({
+    id: application.id,
+    name: application.name,
+    email: application.email,
+    role: application.role,
+    resume_filename: application.resumeFilename,
+    resume_original_name: application.originalName,
+    student_id: application.studentId,
+    job_id: application.jobId,
+    status: "submitted",
+    created_at: timestamp(),
+  });
 }
 
-export function getApplicationsForStudent(db, studentId) {
-  return db
-    .prepare(
-      `SELECT a.id, a.role, a.status, a.created_at, j.company, j.title, j.location
-       FROM applications a
-       LEFT JOIN jobs j ON j.id = a.job_id
-       WHERE a.student_id = ?
-       ORDER BY a.created_at DESC`,
+export async function getApplicationsForStudent(db, studentId) {
+  const applications = await db
+    .collection("applications")
+    .find(
+      { student_id: studentId },
+      {
+        sort: { created_at: -1 },
+        projection: {
+          _id: 0,
+          id: 1,
+          role: 1,
+          status: 1,
+          created_at: 1,
+          job_id: 1,
+        },
+      },
     )
-    .all(studentId)
-    .map((application) => ({
+    .toArray();
+  const jobIds = applications.map((application) => application.job_id);
+  const jobs = jobIds.length
+    ? await db
+        .collection("jobs")
+        .find(
+          { id: { $in: jobIds } },
+          { projection: { _id: 0, id: 1, company: 1, title: 1, location: 1 } },
+        )
+        .toArray()
+    : [];
+  const jobsById = new Map(jobs.map((job) => [job.id, job]));
+
+  return applications.map((application) => {
+    const job = jobsById.get(application.job_id);
+    return {
       id: application.id,
       role: application.role,
       status: application.status,
       createdAt: application.created_at,
-      company: application.company,
-      title: application.title,
-      location: application.location,
-    }));
+      company: job?.company || null,
+      title: job?.title || null,
+      location: job?.location || null,
+    };
+  });
 }
 
-export function updateApplicationStatus(db, applicationId, status) {
-  return db
-    .prepare("UPDATE applications SET status = ? WHERE id = ?")
-    .run(status, applicationId).changes;
+export async function updateApplicationStatus(db, applicationId, status) {
+  const result = await db
+    .collection("applications")
+    .updateOne({ id: applicationId }, { $set: { status } });
+  return result.matchedCount;
 }
 
-export function deleteApplication(db, applicationId) {
-  return db.transaction(() => {
-    const application = db
-      .prepare("SELECT resume_filename FROM applications WHERE id = ?")
-      .get(applicationId);
-    if (!application) return null;
+export async function deleteApplication(db, applicationId) {
+  const applications = db.collection("applications");
+  const application = await applications.findOne(
+    { id: applicationId },
+    { projection: { _id: 0, resume_filename: 1 } },
+  );
+  if (!application) return null;
 
-    const deleted = db
-      .prepare("DELETE FROM applications WHERE id = ?")
-      .run(applicationId);
-    return deleted.changes ? application.resume_filename : null;
-  })();
+  const deleted = await applications.deleteOne({ id: applicationId });
+  return deleted.deletedCount ? application.resume_filename : null;
 }

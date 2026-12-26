@@ -28,9 +28,11 @@ function qualificationSummary(profile) {
     .join(" · ");
 }
 
-export function careerGuidanceForStudent(db, student) {
-  const profile = getStudentProfile(db, student);
-  const skills = getStudentSkills(db, student.id);
+export async function careerGuidanceForStudent(db, student) {
+  const [profile, skills] = await Promise.all([
+    getStudentProfile(db, student),
+    getStudentSkills(db, student.id),
+  ]);
   const interests = profile.interests.map((interest) => interest.toLowerCase());
   const recommendations = getCareerRoles()
     .map((role) => {
@@ -65,11 +67,14 @@ export function careerGuidanceForStudent(db, student) {
   };
 }
 
-export function recommendedJobsForStudent(db, student) {
-  const profile = getStudentProfile(db, student);
-  const skills = getStudentSkills(db, student.id);
+export async function recommendedJobsForStudent(db, student) {
+  const [profile, skills, jobs] = await Promise.all([
+    getStudentProfile(db, student),
+    getStudentSkills(db, student.id),
+    getActiveJobs(db),
+  ]);
   const qualification = qualificationSummary(profile);
-  return getActiveJobs(db)
+  return jobs
     .map((job) => {
       const requiredSkills = getJobRequiredSkills(job);
       const matchedSkills = requiredSkills.filter((skill) => skills.includes(skill));
@@ -103,9 +108,11 @@ export function recommendedJobsForStudent(db, student) {
     .sort((left, right) => right.fit - left.fit);
 }
 
-export function jobSearchContextForStudent(db, student) {
-  const profile = getStudentProfile(db, student);
-  const skills = getStudentSkills(db, student.id);
+export async function jobSearchContextForStudent(db, student) {
+  const [profile, skills] = await Promise.all([
+    getStudentProfile(db, student),
+    getStudentSkills(db, student.id),
+  ]);
   const roleTerms = jobSearchTermsByRole[profile.targetRole] || profile.targetRole;
   const query = [
     roleTerms,
@@ -131,21 +138,23 @@ export function jobSearchContextForStudent(db, student) {
   };
 }
 
-export function skillsForRequestedRole(request, db) {
+export async function skillsForRequestedRole(request, db) {
+  const [profile, skills] = await Promise.all([
+    getStudentProfile(db, request.student),
+    getStudentSkills(db, request.student.id),
+  ]);
   return {
-    role:
-      request.query.role ||
-      getStudentProfile(db, request.student).targetRole,
-    skills: getStudentSkills(db, request.student.id),
+    role: request.query.role || profile.targetRole,
+    skills,
   };
 }
 
-export function skillGapForStudent(db, student, role) {
-  return getSkillGap(role, getStudentSkills(db, student.id));
+export async function skillGapForStudent(db, student, role) {
+  return getSkillGap(role, await getStudentSkills(db, student.id));
 }
 
-export function learningPathForStudent(db, student, role) {
-  return getLearningPath(role, getStudentSkills(db, student.id));
+export async function learningPathForStudent(db, student, role) {
+  return getLearningPath(role, await getStudentSkills(db, student.id));
 }
 
 export function hasCareerRole(role) {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import jwt from "jsonwebtoken";
 import {
   createApplication,
   getActiveJobById,
@@ -12,7 +13,7 @@ import { ALLOWED_ROLES, normalizeEmail, validEmail, validateName } from "../util
 import { SESSION_COOKIE, sessionCookieOptions } from "../utils/session.js";
 
 export function createApplicationsApi({ db, optionalStudent }) {
-  function submit(request, response, next) {
+  async function submit(request, response, next) {
     const file = request.file;
     const name =
       typeof request.body?.name === "string" ? request.body.name.trim() : "";
@@ -42,13 +43,14 @@ export function createApplicationsApi({ db, optionalStudent }) {
     try {
       let student = null;
       try {
-        student = optionalStudent(request, db);
+        student = await optionalStudent(request, db);
         if (request.cookies[SESSION_COOKIE] && !student) {
           removeUploadedFile(file);
           response.clearCookie(SESSION_COOKIE, sessionCookieOptions());
           return response.status(401).json({ error: "Your session is no longer valid." });
         }
-      } catch {
+      } catch (error) {
+        if (!(error instanceof jwt.JsonWebTokenError)) throw error;
         removeUploadedFile(file);
         response.clearCookie(SESSION_COOKIE, sessionCookieOptions());
         return response.status(401).json({ error: "Your session has expired. Please log in again." });
@@ -65,7 +67,7 @@ export function createApplicationsApi({ db, optionalStudent }) {
           ? request.body.jobId
           : null;
       if (jobId) {
-        const job = getActiveJobById(db, jobId);
+        const job = await getActiveJobById(db, jobId);
         if (!job || job.role !== role) {
           removeUploadedFile(file);
           return response.status(400).json({ error: "That opportunity is no longer available." });
@@ -77,7 +79,7 @@ export function createApplicationsApi({ db, optionalStudent }) {
         .basename(file.originalname)
         .replace(/[\u0000-\u001f\u007f]/g, "")
         .slice(0, 255);
-      createApplication(db, {
+      await createApplication(db, {
         id,
         name: student?.name || name,
         email,

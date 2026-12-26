@@ -16,8 +16,12 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
     if (!adminSetupKey) {
       return response.status(503).json({ error: "Administrator setup is not enabled." });
     }
-    if (hasAdminAccount(db)) {
-      return response.status(409).json({ error: "An administrator account already exists." });
+    try {
+      if (await hasAdminAccount(db)) {
+        return response.status(409).json({ error: "An administrator account already exists." });
+      }
+    } catch (error) {
+      return next(error);
     }
 
     const providedKey =
@@ -55,7 +59,7 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
     try {
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
-      createFirstAdmin(db, { id, name, email, passwordHash });
+      await createFirstAdmin(db, { id, name, email, passwordHash });
       setSessionCookie(
         response,
         jwt.sign({}, jwtSecret, { subject: id, expiresIn: "7d" }),
@@ -64,7 +68,7 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
         student: { id, name, email, role: "admin" },
       });
     } catch (error) {
-      if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      if (error.code === 11000) {
         return response.status(409).json({ error: "An account with this email already exists." });
       }
       if (error instanceof HttpError) {
@@ -97,7 +101,7 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
     try {
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
-      createStudent(db, { id, name, email, passwordHash });
+      await createStudent(db, { id, name, email, passwordHash });
       setSessionCookie(
         response,
         jwt.sign({}, jwtSecret, { subject: id, expiresIn: "7d" }),
@@ -106,7 +110,7 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
         student: { id, name, email, role: "student" },
       });
     } catch (error) {
-      if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      if (error.code === 11000) {
         return response.status(409).json({ error: "An account with this email already exists." });
       }
       return next(error);
@@ -122,7 +126,7 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
     }
 
     try {
-      const student = findStudentByEmail(db, email);
+      const student = await findStudentByEmail(db, email);
       const passwordMatches =
         student && (await bcrypt.compare(password, student.password_hash));
       if (!passwordMatches) {
@@ -151,22 +155,28 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
     return response.status(204).end();
   }
 
-  function currentSession(request, response) {
+  async function currentSession(request, response, next) {
     const token = request.cookies[SESSION_COOKIE];
     if (!token) {
       return response.status(401).json({ error: "Sign in to access your account." });
     }
 
+    let payload;
     try {
-      const payload = jwt.verify(token, jwtSecret);
-      const student = findStudentById(db, payload.sub);
+      payload = jwt.verify(token, jwtSecret);
+    } catch {
+      response.clearCookie(SESSION_COOKIE, sessionCookieOptions());
+      return response.status(401).json({ error: "Your session has expired. Please log in again." });
+    }
+
+    try {
+      const student = await findStudentById(db, payload.sub);
       if (!student) {
         return response.status(401).json({ error: "Your session is no longer valid." });
       }
       return response.json({ student });
-    } catch {
-      response.clearCookie(SESSION_COOKIE, sessionCookieOptions());
-      return response.status(401).json({ error: "Your session has expired. Please log in again." });
+    } catch (error) {
+      return next(error);
     }
   }
 

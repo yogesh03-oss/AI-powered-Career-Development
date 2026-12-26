@@ -23,15 +23,15 @@ import {
 import { validText, validateName } from "../utils/http.js";
 
 export function createStudentApi({ db }) {
-  function overview(request, response) {
-    return response.json(getStudentOverview(db, request.student));
+  async function overview(request, response) {
+    return response.json(await getStudentOverview(db, request.student));
   }
 
-  function profile(request, response) {
-    return response.json({ profile: getStudentProfile(db, request.student) });
+  async function profile(request, response) {
+    return response.json({ profile: await getStudentProfile(db, request.student) });
   }
 
-  function updateProfile(request, response) {
+  async function updateProfile(request, response) {
     const name =
       typeof request.body?.name === "string" ? request.body.name.trim() : "";
     const fields = ["phone", "education", "major", "location"];
@@ -92,7 +92,7 @@ export function createStudentApi({ db }) {
       return response.status(400).json({ error: "Enter up to 20 valid interests." });
     }
 
-    const profile = updateStudentProfile(db, request.student.id, {
+    const profile = await updateStudentProfile(db, request.student.id, {
       ...textValues,
       name,
       graduationYear,
@@ -105,7 +105,7 @@ export function createStudentApi({ db }) {
     return response.json({ profile });
   }
 
-  function analyzeStudentResume(request, response) {
+  async function analyzeStudentResume(request, response) {
     const resumeText =
       typeof request.body?.resumeText === "string"
         ? request.body.resumeText.trim()
@@ -116,10 +116,10 @@ export function createStudentApi({ db }) {
       });
     }
 
-    const profile = getStudentProfile(db, request.student);
+    const profile = await getStudentProfile(db, request.student);
     const analysis = analyzeResume(resumeText, profile.skills);
     const id = randomUUID();
-    createResumeAnalysis(db, {
+    await createResumeAnalysis(db, {
       id,
       studentId: request.student.id,
       resumeText,
@@ -128,8 +128,8 @@ export function createStudentApi({ db }) {
     return response.status(201).json({ id, analysis });
   }
 
-  function resumeAnalysis(request, response) {
-    const analysis = getLatestResumeAnalysis(db, request.student.id);
+  async function resumeAnalysis(request, response) {
+    const analysis = await getLatestResumeAnalysis(db, request.student.id);
     return response.json({
       analysis: analysis
         ? {
@@ -141,39 +141,45 @@ export function createStudentApi({ db }) {
     });
   }
 
-  function guidance(request, response) {
-    return response.json(careerGuidanceForStudent(db, request.student));
+  async function guidance(request, response) {
+    return response.json(await careerGuidanceForStudent(db, request.student));
   }
 
-  function skillGap(request, response) {
-    const { role } = skillsForRequestedRole(request, db);
+  async function skillGap(request, response) {
+    const { role } = await skillsForRequestedRole(request, db);
     if (!hasCareerRole(role)) {
       return response.status(400).json({ error: "Choose a supported target career." });
     }
     return response.json({
-      gap: skillGapForStudent(db, request.student, role),
+      gap: await skillGapForStudent(db, request.student, role),
     });
   }
 
-  function jobs(request, response) {
+  async function jobs(request, response) {
+    const [recommendedJobs, searchContext] = await Promise.all([
+      recommendedJobsForStudent(db, request.student),
+      jobSearchContextForStudent(db, request.student),
+    ]);
     return response.json({
-      jobs: recommendedJobsForStudent(db, request.student),
-      searchContext: jobSearchContextForStudent(db, request.student),
+      jobs: recommendedJobs,
+      searchContext,
     });
   }
 
-  function assessment(request, response) {
-    const profile = getStudentProfile(db, request.student);
-    const skills = getStudentSkills(db, request.student.id);
-    const guidanceResult = careerGuidanceForStudent(db, request.student);
-    const gap = skillGapForStudent(db, request.student, profile.targetRole);
-    const recommendedJobs = recommendedJobsForStudent(db, request.student).slice(0, 4);
-    const learningPath = learningPathForStudent(
-      db,
-      request.student,
-      profile.targetRole,
-    );
-    const latestResume = getLatestResumeAnalysis(db, request.student.id);
+  async function assessment(request, response) {
+    const [profile, skills, guidanceResult, latestResume] = await Promise.all([
+      getStudentProfile(db, request.student),
+      getStudentSkills(db, request.student.id),
+      careerGuidanceForStudent(db, request.student),
+      getLatestResumeAnalysis(db, request.student.id),
+    ]);
+    const [gap, recommendedJobs, learningPath] = await Promise.all([
+      skillGapForStudent(db, request.student, profile.targetRole),
+      recommendedJobsForStudent(db, request.student).then((jobs) =>
+        jobs.slice(0, 4),
+      ),
+      learningPathForStudent(db, request.student, profile.targetRole),
+    ]);
 
     return response.json({
       agents: [
@@ -220,19 +226,19 @@ export function createStudentApi({ db }) {
     });
   }
 
-  function learningPath(request, response) {
-    const { role } = skillsForRequestedRole(request, db);
+  async function learningPath(request, response) {
+    const { role } = await skillsForRequestedRole(request, db);
     if (!hasCareerRole(role)) {
       return response.status(400).json({ error: "Choose a supported target career." });
     }
     return response.json({
-      learningPath: learningPathForStudent(db, request.student, role),
+      learningPath: await learningPathForStudent(db, request.student, role),
     });
   }
 
-  function applications(request, response) {
+  async function applications(request, response) {
     return response.json({
-      applications: getApplicationsForStudent(db, request.student.id),
+      applications: await getApplicationsForStudent(db, request.student.id),
     });
   }
 

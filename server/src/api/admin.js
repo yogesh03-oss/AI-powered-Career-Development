@@ -13,32 +13,32 @@ import { removeUploadedFile } from "../middleware/resumeUpload.js";
 import { APPLICATION_STATUSES } from "../utils/http.js";
 
 export function createAdminApi({ db, uploadDir }) {
-  function overview(request, response) {
-    return response.json(getAdminOverview(db, request.student));
+  async function overview(request, response) {
+    return response.json(await getAdminOverview(db, request.student));
   }
 
-  function deleteStudent(request, response) {
-    const deleted = deleteStudentAccount(db, request.params.id);
+  async function deleteStudent(request, response) {
+    const deleted = await deleteStudentAccount(db, request.params.id);
     if (!deleted) {
       return response.status(404).json({ error: "Student account not found." });
     }
     return response.status(204).end();
   }
 
-  function updateStatus(request, response) {
+  async function updateStatus(request, response) {
     const status = request.body?.status;
     if (!APPLICATION_STATUSES.has(status)) {
       return response.status(400).json({ error: "Choose a valid placement status." });
     }
-    const updated = updateApplicationStatus(db, request.params.id, status);
+    const updated = await updateApplicationStatus(db, request.params.id, status);
     if (!updated) {
       return response.status(404).json({ error: "Application not found." });
     }
     return response.json({ id: request.params.id, status });
   }
 
-  function deleteApplication(request, response) {
-    const resumeFilename = deleteApplicationRecord(db, request.params.id);
+  async function deleteApplication(request, response) {
+    const resumeFilename = await deleteApplicationRecord(db, request.params.id);
     if (!resumeFilename) {
       return response.status(404).json({ error: "Application not found." });
     }

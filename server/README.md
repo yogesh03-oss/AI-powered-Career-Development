@@ -2,7 +2,7 @@
 
 Express API for student accounts, career-profile data, and placement
 applications. Student accounts, profiles, resume-analysis results, sample
-opportunities, and application statuses are stored in SQLite. Uploaded resumes
+opportunities, and application statuses are stored in MongoDB. Uploaded resumes
 are stored in the private `uploads` directory and are not served as public
 static files.
 
@@ -11,7 +11,7 @@ static files.
 - `src/routes/` maps HTTP methods and paths to API handlers.
 - `src/api/` handles request validation, application logic, and response shapes.
 - `src/middleware/` contains authentication, rate limiting, uploads, and error handling.
-- `src/models/` contains SQLite queries and persistence operations.
+- `src/models/` contains MongoDB persistence operations.
 - `src/services/` contains career recommendation and job-matching logic.
 - `src/app.js` configures Express and mounts the routes.
 
@@ -39,6 +39,26 @@ Start the API:
 npm run dev
 ```
 
+MongoDB must be running and reachable at `MONGODB_URI`. The defaults connect
+to `mongodb://127.0.0.1:27017` and use the `careerly_ai` database. Configure
+`MONGODB_URI`, `MONGODB_DATABASE`, and `UPLOAD_DIR` in `.env` when deploying.
+
+### Importing an existing SQLite database
+
+The importer copies existing records into MongoDB using stable IDs and
+upserts, so it can be safely rerun. It opens the SQLite source read-only and
+does not delete or modify it. Back up the SQLite file before migration and
+verify the imported records before switching deployments:
+
+```powershell
+$env:DATABASE_PATH = "C:\path\to\careerly.sqlite"
+npm run migrate:sqlite
+```
+
+The importer uses `MONGODB_URI` and `MONGODB_DATABASE` from `.env` (or their
+local defaults). `better-sqlite3` remains installed only to support this
+one-time migration.
+
 In a second terminal, start the Vite client:
 
 ```powershell
@@ -49,8 +69,8 @@ npm run dev
 
 Vite forwards `/api` requests to `http://localhost:4000`. For a separately
 hosted frontend, set `VITE_API_BASE_URL` in the client build environment to the
-API origin. Configure `PORT`, `CLIENT_ORIGIN`, `DATABASE_PATH`, and `UPLOAD_DIR`
-in the server `.env` when deploying. Use HTTPS in production so session cookies
+API origin. Configure `PORT`, `CLIENT_ORIGIN`, and `UPLOAD_DIR` in the server `.env` when
+deploying. Use HTTPS in production so session cookies
 are marked secure. Set `CLIENT_ORIGIN` to the exact deployed frontend origin.
 
 ## Endpoints
@@ -100,3 +120,7 @@ service or API key is used.
 ```powershell
 npm test
 ```
+
+Tests use an isolated, uniquely named MongoDB database for each test and
+require a reachable MongoDB instance. Set `MONGODB_URI` to the test instance
+when running them.

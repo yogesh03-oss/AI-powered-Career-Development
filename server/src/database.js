@@ -1,6 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import Database from "better-sqlite3";
+import { MongoClient } from "mongodb";
 
 const sampleJobs = [
   {
@@ -85,116 +83,77 @@ const sampleJobs = [
   },
 ];
 
-function ensureColumn(db, table, columnName, definition) {
-  const columns = db.pragma(`table_info(${table})`);
-  if (!columns.some((column) => column.name === columnName)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+export async function createDatabase(
+  uri,
+  databaseName = "careerly_ai",
+) {
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 });
+  await client.connect();
+  const db = client.db(databaseName);
+
+  try {
+    await Promise.all([
+      db.collection("students").createIndex({ id: 1 }, { unique: true }),
+      db.collection("students").createIndex({ email: 1 }, { unique: true }),
+      db.collection("students").createIndex(
+        { role: 1 },
+        {
+          unique: true,
+          partialFilterExpression: { role: "admin" },
+          name: "one_admin_account",
+        },
+      ),
+      db.collection("student_profiles").createIndex(
+        { student_id: 1 },
+        { unique: true },
+      ),
+      db.collection("resume_analyses").createIndex(
+        { id: 1 },
+        { unique: true },
+      ),
+      db.collection("resume_analyses").createIndex({
+        student_id: 1,
+        created_at: -1,
+      }),
+      db.collection("jobs").createIndex({ id: 1 }, { unique: true }),
+      db.collection("jobs").createIndex({ is_active: 1, role: 1 }),
+      db.collection("applications").createIndex({ id: 1 }, { unique: true }),
+      db.collection("applications").createIndex({
+        student_id: 1,
+        created_at: -1,
+      }),
+      db.collection("applications").createIndex({
+        status: 1,
+        created_at: -1,
+      }),
+    ]);
+
+    await db.collection("jobs").bulkWrite(
+      sampleJobs.map((job) => ({
+        updateOne: {
+          filter: { id: job.id },
+          update: {
+            $setOnInsert: {
+              id: job.id,
+              company: job.company,
+              title: job.title,
+              role: job.role,
+              location: job.location,
+              employment_type: job.employmentType,
+              description: job.description,
+              required_skills_json: JSON.stringify(job.skills),
+              is_active: 1,
+              created_at: new Date().toISOString().slice(0, 19).replace("T", " "),
+            },
+          },
+          upsert: true,
+        },
+      })),
+    );
+
+    return { client, db };
+  } catch (error) {
+    await client.close();
+    throw error;
   }
-}
-
-export function createDatabase(databasePath) {
-  fs.mkdirSync(path.dirname(databasePath), { recursive: true });
-  const db = new Database(databasePath);
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS students (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS student_profiles (
-      student_id TEXT PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
-      phone TEXT NOT NULL DEFAULT '',
-      education TEXT NOT NULL DEFAULT '',
-      major TEXT NOT NULL DEFAULT '',
-      graduation_year INTEGER,
-      location TEXT NOT NULL DEFAULT '',
-      target_role TEXT NOT NULL DEFAULT 'Software engineering',
-      skills_json TEXT NOT NULL DEFAULT '[]',
-      interests_json TEXT NOT NULL DEFAULT '[]',
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS resume_analyses (
-      id TEXT PRIMARY KEY,
-      student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-      resume_text TEXT NOT NULL,
-      analysis_json TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS jobs (
-      id TEXT PRIMARY KEY,
-      company TEXT NOT NULL,
-      title TEXT NOT NULL,
-      role TEXT NOT NULL,
-      location TEXT NOT NULL,
-      employment_type TEXT NOT NULL,
-      description TEXT NOT NULL,
-      required_skills_json TEXT NOT NULL,
-      is_active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS applications (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL,
-      role TEXT NOT NULL,
-      resume_filename TEXT NOT NULL,
-      resume_original_name TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-
-  ensureColumn(db, "students", "role", "role TEXT NOT NULL DEFAULT 'student'");
-  ensureColumn(
-    db,
-    "applications",
-    "student_id",
-    "student_id TEXT REFERENCES students(id) ON DELETE SET NULL",
-  );
-  ensureColumn(
-    db,
-    "applications",
-    "job_id",
-    "job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL",
-  );
-  ensureColumn(
-    db,
-    "applications",
-    "status",
-    "status TEXT NOT NULL DEFAULT 'submitted'",
-  );
-
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_applications_student
-      ON applications(student_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_applications_status
-      ON applications(status, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_resume_analyses_student
-      ON resume_analyses(student_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_jobs_active
-      ON jobs(is_active, role);
-  `);
-
-  const insertJob = db.prepare(`
-    INSERT OR IGNORE INTO jobs
-      (id, company, title, role, location, employment_type, description, required_skills_json)
-    VALUES
-      (@id, @company, @title, @role, @location, @employmentType, @description, @skills)
-  `);
-  const seedJobs = db.transaction(() => {
-    for (const job of sampleJobs) {
-      insertJob.run({ ...job, skills: JSON.stringify(job.skills) });
-    }
-  });
-  seedJobs();
-
-  return db;
 }

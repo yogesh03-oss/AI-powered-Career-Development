@@ -21,8 +21,9 @@ if (typeof jwtSecret !== "string" || jwtSecret.length < 32) {
   throw new Error("Set JWT_SECRET to a random value of at least 32 characters.");
 }
 
-const db = createDatabase(
-  process.env.DATABASE_PATH || path.join(serverDirectory, "data", "careerly.sqlite"),
+const { client, db } = await createDatabase(
+  process.env.MONGODB_URI || "mongodb://127.0.0.1:27017",
+  process.env.MONGODB_DATABASE || "careerly_ai",
 );
 const app = createApp({
   db,
@@ -33,12 +34,18 @@ const app = createApp({
 });
 const server = app.listen(port, () => {
   console.log(`Careerly AI API listening on http://localhost:${port}`);
+  console.log(`MongoDB database: ${process.env.MONGODB_DATABASE || "careerly_ai"}`);
 });
 
 function shutdown() {
   server.close(() => {
-    db.close();
-    process.exit(0);
+    client.close().then(
+      () => process.exit(0),
+      (error) => {
+        console.error("Failed to close the MongoDB connection.", error);
+        process.exit(1);
+      },
+    );
   });
 }
 
