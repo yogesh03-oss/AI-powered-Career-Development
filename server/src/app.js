@@ -33,6 +33,7 @@ export function createApp({
   }
 
   const app = express();
+  app.set("trust proxy", 1);
   const { requireStudent, requireAdmin, optionalStudent } =
     createAuthMiddleware({ db, jwtSecret });
 

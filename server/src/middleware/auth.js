@@ -1,10 +1,10 @@
 import jwt from "jsonwebtoken";
 import { findStudentById } from "../models/student.js";
-import { SESSION_COOKIE, sessionCookieOptions } from "../utils/session.js";
+import { getSessionToken, SESSION_COOKIE, sessionCookieOptions } from "../utils/session.js";
 
 export function createAuthMiddleware({ db, jwtSecret }) {
   const requireStudent = async (request, response, next) => {
-    const token = request.cookies[SESSION_COOKIE];
+    const token = getSessionToken(request);
     if (!token) {
       return response.status(401).json({ error: "Sign in to access this page." });
     }
@@ -41,7 +41,7 @@ export function createAuthMiddleware({ db, jwtSecret }) {
   ];
 
   async function optionalStudent(request, db) {
-    const token = request.cookies[SESSION_COOKIE];
+    const token = getSessionToken(request);
     if (!token) return null;
     const payload = jwt.verify(token, jwtSecret);
     return findStudentById(db, payload.sub);

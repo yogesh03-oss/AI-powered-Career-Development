@@ -9,7 +9,7 @@ import {
   hasAdminAccount,
 } from "../models/student.js";
 import { HttpError, normalizeEmail, validEmail, validateName } from "../utils/http.js";
-import { SESSION_COOKIE, sessionCookieOptions, setSessionCookie } from "../utils/session.js";
+import { getSessionToken, SESSION_COOKIE, sessionCookieOptions, setSessionCookie } from "../utils/session.js";
 
 export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
   async function bootstrap(request, response, next) {
@@ -60,12 +60,11 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
       await createFirstAdmin(db, { id, name, email, passwordHash });
-      setSessionCookie(
-        response,
-        jwt.sign({}, jwtSecret, { subject: id, expiresIn: "7d" }),
-      );
+      const token = jwt.sign({}, jwtSecret, { subject: id, expiresIn: "7d" });
+      setSessionCookie(response, token);
       return response.status(201).json({
         student: { id, name, email, role: "admin" },
+        token,
       });
     } catch (error) {
       if (error.code === 11000) {
@@ -102,12 +101,11 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
       await createStudent(db, { id, name, email, passwordHash });
-      setSessionCookie(
-        response,
-        jwt.sign({}, jwtSecret, { subject: id, expiresIn: "7d" }),
-      );
+      const token = jwt.sign({}, jwtSecret, { subject: id, expiresIn: "7d" });
+      setSessionCookie(response, token);
       return response.status(201).json({
         student: { id, name, email, role: "student" },
+        token,
       });
     } catch (error) {
       if (error.code === 11000) {
@@ -133,10 +131,8 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
         return response.status(401).json({ error: "Email or password is incorrect." });
       }
 
-      setSessionCookie(
-        response,
-        jwt.sign({}, jwtSecret, { subject: student.id, expiresIn: "7d" }),
-      );
+      const token = jwt.sign({}, jwtSecret, { subject: student.id, expiresIn: "7d" });
+      setSessionCookie(response, token);
       return response.json({
         student: {
           id: student.id,
@@ -144,6 +140,7 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
           email: student.email,
           role: student.role,
         },
+        token,
       });
     } catch (error) {
       return next(error);
@@ -156,7 +153,7 @@ export function createAuthApi({ db, jwtSecret, adminSetupKey }) {
   }
 
   async function currentSession(request, response, next) {
-    const token = request.cookies[SESSION_COOKIE];
+    const token = getSessionToken(request);
     if (!token) {
       return response.status(401).json({ error: "Sign in to access your account." });
     }
